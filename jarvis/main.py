@@ -16,7 +16,8 @@ from .llm import Brain
 from .stt import STT
 from .tts import Speaker
 
-QUIT_WORDS = {"stop", "quit", "exit", "goodbye", "shut down", "shutdown"}
+QUIT_WORDS = {"stop", "quit", "exit", "goodbye", "shut down", "shutdown",
+              "go to sleep", "bye"}
 
 
 def _norm(text: str) -> str:
@@ -25,7 +26,8 @@ def _norm(text: str) -> str:
 
 def main() -> None:
     cfg = Config()
-    print(f"[Jarvis] STT={cfg.STT_MODEL} ({cfg.STT_DEVICE}/{cfg.STT_COMPUTE}), LLM={cfg.LLM_MODEL}")
+    print(f"[Jarvis] STT={cfg.STT_MODEL} ({cfg.STT_DEVICE}/{cfg.STT_COMPUTE}), "
+          f"LLM={cfg.LLM_MODEL}")
 
     brain = Brain(cfg)
 
