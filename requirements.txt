@@ -1,0 +1,8 @@
+faster-whisper>=1.2
+ollama>=0.5
+sounddevice>=0.5
+numpy>=1.26
+pyttsx3>=2.90
+pyautogui>=0.9.54
+pycaw>=20240210
+comtypes>=1.4
