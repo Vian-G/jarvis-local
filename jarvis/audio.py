@@ -7,6 +7,8 @@ import sounddevice as sd
 
 from .config import Config
 
+MIN_SPEECH_SEC = 0.35  # ignore coughs/clicks
+
 
 def listen(stt, cfg: Config | None = None) -> str:
     cfg = cfg or Config()
@@ -37,5 +39,9 @@ def listen(stt, cfg: Config | None = None) -> str:
                 elif time.time() - silence_start > cfg.SILENCE_DURATION:
                     audio = (np.concatenate(recording, axis=0).flatten()
                              .astype(np.float32) / 32768.0)
+                    if len(audio) < cfg.SAMPLE_RATE * MIN_SPEECH_SEC:
+                        print("[STT] Too short, ignoring.")
+                        recording, speaking, silence_start = [], False, None
+                        continue
                     print("[STT] Transcribing...")
                     return stt.transcribe(audio)

@@ -14,28 +14,32 @@ class Brain:
     def handle(self, text: str) -> str:
         self.history.append({"role": "user", "content": text})
         reply = ""
-        for _ in range(self.cfg.AGENT_MAX_STEPS):
-            resp = ollama.chat(
-                model=self.cfg.LLM_MODEL,
-                messages=self.history,
-                tools=TOOLS,
-                options={"num_ctx": self.cfg.LLM_NUM_CTX,
-                         "temperature": self.cfg.LLM_TEMPERATURE},
-            )
-            msg = resp.message
-            self.history.append(msg)
+        try:
+            for _ in range(self.cfg.AGENT_MAX_STEPS):
+                resp = ollama.chat(
+                    model=self.cfg.LLM_MODEL,
+                    messages=self.history,
+                    tools=TOOLS,
+                    options={"num_ctx": self.cfg.LLM_NUM_CTX,
+                             "temperature": self.cfg.LLM_TEMPERATURE},
+                )
+                msg = resp.message
+                self.history.append(msg)
 
-            if not msg.tool_calls:
-                reply = msg.content or ""
-                break
+                if not msg.tool_calls:
+                    reply = msg.content or ""
+                    break
 
-            for call in msg.tool_calls:
-                fn = TOOL_MAP.get(call.function.name)
-                result = fn(**call.function.arguments) if fn else f"Unknown tool {call.function.name}"
-                self.history.append({"role": "tool",
-                                     "tool_name": call.function.name,
-                                     "content": str(result)})
-
-        if len(self.history) > self.cfg.HISTORY_KEEP + 4:
-            del self.history[1:len(self.history) - self.cfg.HISTORY_KEEP]
+                for call in msg.tool_calls:
+                    fn = TOOL_MAP.get(call.function.name)
+                    result = fn(**call.function.arguments) if fn else f"Unknown tool {call.function.name}"
+                    # ollama-python expects 'name' (OpenAI-style), not 'tool_name'
+                    self.history.append({"role": "tool",
+                                         "name": call.function.name,
+                                         "content": str(result)})
+        except Exception as e:  # Ollama down, GPU crash, context overflow
+            reply = f"My brain just errored: {e}"
+        finally:
+            if len(self.history) > self.cfg.HISTORY_KEEP + 4:
+                del self.history[1:len(self.history) - self.cfg.HISTORY_KEEP]
         return reply

@@ -81,7 +81,8 @@ def run_command(command: str) -> str:
     if not cmd.lower().startswith(_ALLOW):
         return f"Not in allowlist: {cmd}"
     try:
-        p = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+        # cmd /c, not powershell: in PowerShell `where` is aliased to Where-Object
+        p = subprocess.run(["cmd", "/c", cmd],
                            capture_output=True, text=True, timeout=15)
         return ((p.stdout or p.stderr).strip() or "OK")[:1500]
     except Exception as e:  # noqa: BLE001

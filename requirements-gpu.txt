@@ -1,0 +1,6 @@
+# CUDA 12 runtime libs for faster-whisper on NVIDIA GPUs.
+# Install alongside requirements.txt:
+#   pip install -r requirements.txt -r requirements-gpu.txt
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+nvidia-cuda-nvrtc-cu12

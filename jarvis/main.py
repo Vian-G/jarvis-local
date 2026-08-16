@@ -1,5 +1,7 @@
 """Entry loop: DLLs -> models -> listen/handle/speak."""
 import os
+import sys
+import time
 import warnings
 
 from .bootstrap import add_nvidia_dlls
@@ -14,25 +16,47 @@ from .llm import Brain
 from .stt import STT
 from .tts import Speaker
 
+QUIT_WORDS = {"stop", "quit", "exit", "goodbye", "shut down", "shutdown"}
+
+
+def _norm(text: str) -> str:
+    return text.lower().strip().rstrip(".!?,;")
+
 
 def main() -> None:
     cfg = Config()
     print(f"[Jarvis] STT={cfg.STT_MODEL} ({cfg.STT_DEVICE}/{cfg.STT_COMPUTE}), LLM={cfg.LLM_MODEL}")
-    stt = STT(cfg)
+
     brain = Brain(cfg)
+
+    # Debug mode: python run.py --text "open notepad"
+    if "--text" in sys.argv:
+        i = sys.argv.index("--text")
+        command = " ".join(sys.argv[i + 1:]) or "open notepad"
+        print(f"[Text mode] {command}")
+        reply = brain.handle(command)
+        if reply:
+            print(f"[Jarvis]: {reply}")
+        return
+
+    stt = STT(cfg)
     voice = Speaker(cfg)
     voice.say("Jarvis online.")
-    while True:
-        text = listen(stt, cfg)
-        if not text:
-            continue
-        print(f"[You]: {text}")
-        if text.lower() in {"stop", "quit", "exit", "goodbye"}:
-            voice.say("Shutting down.")
-            break
-        reply = brain.handle(text)
-        if reply:
-            voice.say(reply)
+    try:
+        while True:
+            text = listen(stt, cfg)
+            if not text:
+                continue
+            print(f"[You]: {text}")
+            if _norm(text) in QUIT_WORDS:
+                voice.say("Shutting down.")
+                break
+            reply = brain.handle(text)
+            if reply:
+                voice.say(reply)
+                time.sleep(0.3)  # let speakers settle so we don't transcribe ourselves
+    except KeyboardInterrupt:
+        print("\n[Jarvis] Ctrl+C, exiting.")
 
 
 if __name__ == "__main__":

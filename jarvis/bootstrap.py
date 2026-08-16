@@ -5,6 +5,8 @@ from pathlib import Path
 
 
 def add_nvidia_dlls() -> None:
+    if sys.platform != "win32":
+        return  # pip CUDA wheels only matter on Windows
     site = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
     for sub in ("cublas", "cudnn", "cuda_nvrtc", "cuda_runtime"):
         lib = site / sub / "bin"
