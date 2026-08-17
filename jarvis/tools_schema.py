@@ -66,7 +66,7 @@ TOOLS = [
                        "properties": {"name": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "run_command",
-        "description": "Allowlisted shell command (dir, tasklist, ipconfig, ping, start, explorer).",
+        "description": "Allowlisted read-only shell command (dir, tasklist, ipconfig, ping, explorer). No file redirection.",
         "parameters": {"type": "object",
                        "properties": {"command": {"type": "string"}},
                        "required": ["command"]}}},
