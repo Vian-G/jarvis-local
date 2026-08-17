@@ -2,6 +2,20 @@
 import os
 
 
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
 class Config:
     # STT (GTX 1060 / Pascal: int8_float32, not float16)
     STT_MODEL: str = os.getenv("JARVIS_STT_MODEL", "small.en")
@@ -10,18 +24,21 @@ class Config:
 
     # Brain (Ollama)
     LLM_MODEL: str = os.getenv("JARVIS_LLM_MODEL", "qwen3.5:4b")
-    LLM_NUM_CTX: int = int(os.getenv("JARVIS_LLM_NUM_CTX", "4096"))
-    LLM_TEMPERATURE: float = float(os.getenv("JARVIS_LLM_TEMPERATURE", "0.2"))
-    AGENT_MAX_STEPS: int = int(os.getenv("JARVIS_AGENT_STEPS", "4"))
-    HISTORY_KEEP: int = int(os.getenv("JARVIS_HISTORY_KEEP", "12"))
+    LLM_NUM_CTX: int = _int_env("JARVIS_LLM_NUM_CTX", 4096)
+    LLM_TEMPERATURE: float = _float_env("JARVIS_LLM_TEMPERATURE", 0.2)
+    AGENT_MAX_STEPS: int = _int_env("JARVIS_AGENT_STEPS", 4)
+    HISTORY_KEEP: int = _int_env("JARVIS_HISTORY_KEEP", 12)
 
     # Mic / VAD
     SAMPLE_RATE: int = 16000
-    SILENCE_THRESHOLD: float = float(os.getenv("JARVIS_MIC_THRESHOLD", "500"))
-    SILENCE_DURATION: float = float(os.getenv("JARVIS_SILENCE_SEC", "1.2"))
+    SILENCE_THRESHOLD: float = _float_env("JARVIS_MIC_THRESHOLD", 500.0)
+    SILENCE_DURATION: float = _float_env("JARVIS_SILENCE_SEC", 1.2)
+
+    # Wake word (openWakeWord's built-in "hey_jarvis" model)
+    WAKE_WORD_THRESHOLD: float = _float_env("JARVIS_WAKE_THRESHOLD", 0.5)
 
     # TTS
-    TTS_RATE: int = int(os.getenv("JARVIS_TTS_RATE", "185"))
+    TTS_RATE: int = _int_env("JARVIS_TTS_RATE", 185)
 
 
 SYSTEM_PROMPT = """You are Jarvis, an efficient local desktop voice assistant.
