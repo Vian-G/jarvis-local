@@ -25,6 +25,10 @@ APP_ALIASES = {
     "paint": "mspaint", "word": "winword", "excel": "excel",
 }
 
+# These shells must never be launched by the model. Allowing one would bypass
+# the named-tool safety model with an interactive command prompt.
+_BLOCKED_APPS = {"cmd", "powershell", "pwsh", "wt", "windowsterminal"}
+
 
 def _resolve_app(app_name: str) -> str:
     """Normalize a spoken app name to an executable."""
@@ -35,41 +39,43 @@ def _resolve_app(app_name: str) -> str:
 
 
 def open_application(app_name: str) -> str:
-    """Open a desktop app. Empty title '' stops `start` eating the first word."""
-    target = _resolve_app(app_name)
-    if target.endswith(":"):
-        os.startfile(target)
-        return f"Opened {target}"
-    exe = shutil.which(target)
-    if not exe:
-        # `start` resolves App Paths registry entries (spotify, steam, etc.)
-        # that shutil.which misses, so we still try it — but warn the model.
-        exe = target
-    subprocess.Popen(["cmd", "/c", "start", "", exe], shell=False)
-    return f"Launched {target}"
+    """Open a desktop app, excluding interactive shell applications."""
+    target = app_name
+    try:
+        target = _resolve_app(app_name)
+        if target.lower().removesuffix(".exe") in _BLOCKED_APPS:
+            return f"Blocked: opening shell application '{target}' is not allowed"
+        if target.endswith(":"):
+            os.startfile(target)
+            return f"Opened {target}"
+        exe = shutil.which(target) or target
+        subprocess.Popen(["cmd", "/c", "start", "", exe], shell=False)
+        return f"Launched {target}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not open {target}: {e}"
 
 
 def close_app(app_name: str) -> str:
-    """Close a NAMED application by killing its process. Safe: targets the
-    process, not whatever window happens to be focused."""
+    """Close a NAMED application by killing its process."""
     target = _resolve_app(app_name)
-    proc = target if target.endswith(".exe") else f"{target}.exe"
+    if target.endswith(":"):
+        return f"Cannot close {target} — it's a settings page, not a process"
+    proc_name = {"wt": "WindowsTerminal"}.get(target, target)
+    proc = proc_name if proc_name.endswith(".exe") else f"{proc_name}.exe"
     try:
-        p = subprocess.run(
-            ["taskkill", "/IM", proc, "/F"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if p.returncode == 0:
-            return f"Closed {target}"
-        return f"{target} is not running"
+        p = subprocess.run(["taskkill", "/IM", proc, "/F"],
+                           capture_output=True, text=True, timeout=10)
+        return f"Closed {target}" if p.returncode == 0 else f"{target} is not running"
     except Exception as e:  # noqa: BLE001
         return f"Could not close {target}: {e}"
 
 
 def close_active_window() -> str:
-    """Close whichever window currently has focus (Alt+F4)."""
-    pyautogui.hotkey("alt", "f4")
-    return "Closed active window"
+    try:
+        pyautogui.hotkey("alt", "f4")
+        return "Closed active window"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not close window: {e}"
 
 
 # ------------------------------------------------------------ browser ------
@@ -79,16 +85,22 @@ def open_url(url: str) -> str:
         return "No URL provided"
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
-    webbrowser.open(url)
-    return f"Opened {url}"
+    try:
+        webbrowser.open(url)
+        return f"Opened {url}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not open URL: {e}"
 
 
 def switch_tab(direction: str = "next") -> str:
-    if (direction or "next").lower() == "previous":
-        pyautogui.hotkey("ctrl", "shift", "tab")
-    else:
-        pyautogui.hotkey("ctrl", "tab")
-    return f"Switched tab {direction}"
+    try:
+        if (direction or "next").lower() == "previous":
+            pyautogui.hotkey("ctrl", "shift", "tab")
+        else:
+            pyautogui.hotkey("ctrl", "tab")
+        return f"Switched tab {direction}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not switch tab: {e}"
 
 
 # -------------------------------------------------------------- audio -------
@@ -102,7 +114,6 @@ def _get_volume_interface():
         return cast(devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None),
                     POINTER(IAudioEndpointVolume))
     except Exception:
-        # newer pycaw: enumerate default audio endpoint
         from pycaw.constants import EDataFlow, ERole
         from pycaw.pycaw import AudioDeviceEnumerator
         enumerator = AudioDeviceEnumerator()
@@ -110,6 +121,50 @@ def _get_volume_interface():
                                                     ERole.eConsole.value)
         return cast(device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None),
                     POINTER(IAudioEndpointVolume))
+
+
+def _set_volume_powershell(level: int) -> None:
+    """Use Windows Core Audio directly when pycaw/comtypes is unavailable."""
+    script = f'''Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {{
+    int RegisterControlChangeNotify(IntPtr notify); int UnregisterControlChangeNotify(IntPtr notify);
+    int GetChannelCount(out uint count); int SetMasterVolumeLevel(float level, Guid eventContext);
+    int SetMasterVolumeLevelScalar(float level, Guid eventContext); int GetMasterVolumeLevel(out float level);
+    int GetMasterVolumeLevelScalar(out float level); int SetChannelVolumeLevel(uint channel, float level, Guid eventContext);
+    int SetChannelVolumeLevelScalar(uint channel, float level, Guid eventContext); int GetChannelVolumeLevel(uint channel, out float level);
+    int GetChannelVolumeLevelScalar(uint channel, out float level); int SetMute(bool mute, Guid eventContext);
+    int GetMute(out bool mute); int GetVolumeStepInfo(out uint step, out uint stepCount);
+    int VolumeStepUp(Guid eventContext); int VolumeStepDown(Guid eventContext); int QueryHardwareSupport(out uint hardwareSupport);
+    int GetVolumeRange(out float min, out float max, out float increment);
+}}
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorComObject {{}}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {{
+    int NotImpl1(); int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+}}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {{
+    int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, out IAudioEndpointVolume volume);
+}}
+public class VolumeControl {{
+    public static void Set(float level) {{
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+        IMMDevice device; enumerator.GetDefaultAudioEndpoint(0, 0, out device);
+        var iid = typeof(IAudioEndpointVolume).GUID; IAudioEndpointVolume volume;
+        device.Activate(ref iid, 23, IntPtr.Zero, out volume);
+        volume.SetMasterVolumeLevelScalar(level, Guid.Empty);
+    }}
+}}
+'@
+[VolumeControl]::Set({level / 100.0})'''
+    p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                       capture_output=True, text=True, timeout=10)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "PowerShell volume fallback failed").strip())
 
 
 def set_volume(level: int) -> str:
@@ -122,8 +177,12 @@ def set_volume(level: int) -> str:
         vol = _get_volume_interface()
         vol.SetMasterVolumeLevelScalar(level / 100.0, None)
         return f"Volume set to {level}"
-    except Exception as e:  # noqa: BLE001
-        return f"Volume control unavailable: {e}"
+    except Exception as pycaw_error:  # noqa: BLE001
+        try:
+            _set_volume_powershell(level)
+            return f"Volume set to {level} (Windows fallback)"
+        except Exception as fallback_error:  # noqa: BLE001
+            return f"Volume control unavailable: pycaw={pycaw_error}; fallback={fallback_error}"
 
 
 def mute_volume(mute: bool = True) -> str:
@@ -139,11 +198,9 @@ def mute_volume(mute: bool = True) -> str:
 _VALID_KEYS = {
     "ctrl", "shift", "alt", "win", "tab", "enter", "esc", "escape",
     "space", "backspace", "delete", "home", "end", "pageup", "pagedown",
-    "up", "down", "left", "right",
-    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
-    "a", "c", "d", "e", "f", "l", "r", "s", "t", "v", "w", "x", "z",
-    "printscreen", "volumeup", "volumedown", "volumemute",
-    "playpause", "nexttrack", "prevtrack",
+    "up", "down", "left", "right", "f1", "f2", "f3", "f4", "f5", "f6",
+    "f7", "f8", "f9", "f10", "f11", "f12", "printscreen", "volumeup",
+    "volumedown", "volumemute", "playpause", "nexttrack", "prevtrack",
 }
 
 
@@ -154,29 +211,31 @@ def press_hotkey(keys: str) -> str:
     bad = [k for k in parts if k not in _VALID_KEYS and len(k) > 1]
     if bad:
         return f"Unknown keys: {', '.join(bad)}"
-    pyautogui.hotkey(*parts)
-    return f"Pressed {'+'.join(parts)}"
+    try:
+        pyautogui.hotkey(*parts)
+        return f"Pressed {'+'.join(parts)}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not press keys: {e}"
 
 
 def media_control(action: str = "playpause") -> str:
-    """System media keys: playpause, next, previous, mute."""
     action = (action or "playpause").lower().replace(" ", "")
-    mapping = {
-        "playpause": "playpause", "play": "playpause", "pause": "playpause",
-        "next": "nexttrack", "nexttrack": "nexttrack", "skip": "nexttrack",
-        "previous": "prevtrack", "prevtrack": "prevtrack", "back": "prevtrack",
-        "mute": "volumemute",
-    }
+    mapping = {"playpause": "playpause", "play": "playpause", "pause": "playpause",
+               "next": "nexttrack", "nexttrack": "nexttrack", "skip": "nexttrack",
+               "previous": "prevtrack", "prevtrack": "prevtrack", "back": "prevtrack",
+               "mute": "volumemute"}
     key = mapping.get(action)
     if not key:
         return f"Unknown media action: {action}"
-    pyautogui.press(key)
-    return f"Media: {action}"
+    try:
+        pyautogui.press(key)
+        return f"Media: {action}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not control media: {e}"
 
 
 # -------------------------------------------------------------- windows -----
 def focus_window(title: str) -> str:
-    """Bring a window whose title contains `title` to the foreground."""
     title = (title or "").strip()
     if not title:
         return "No window title provided"
@@ -198,11 +257,11 @@ def focus_window(title: str) -> str:
         return f"Could not focus window: {e}"
 
 
-# ------------------------------------------------------------ capture -------
 def take_screenshot(name: str = "") -> str:
-    """Save a screenshot of the primary screen to the Desktop."""
     try:
-        desktop = Path.home() / "Desktop"
+        desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
+        if not desktop.exists():
+            desktop = Path.home()
         ts = time.strftime("%Y%m%d_%H%M%S")
         safe = re.sub(r"[^\w\-]", "_", name or "jarvis")[:40]
         path = desktop / f"{safe}_{ts}.png"
@@ -213,11 +272,9 @@ def take_screenshot(name: str = "") -> str:
 
 
 # ------------------------------------------------- allowlisted shell --------
-_DENY = re.compile(
-    r"\b(format|diskpart|rmdir\s+/s|del\s+/[sf]|rd\s+/s|reg\s+delete|shutdown|"
-    r"bcdedit|irm\s+|iex\s+|curl.+\|\s*iex|wget.+\|\s*|bitsadmin)\b", re.I)
-_ALLOW = ("dir ", "where ", "tasklist", "systeminfo", "ipconfig",
-          "ping ", "whoami", "echo ", "start ", "explorer ", "hostname")
+_DENY = re.compile(r"\b(format|diskpart|rmdir\s+/s|del\s+/[sf]|rd\s+/s|reg\s+delete|shutdown|bcdedit|irm\s+|iex\s+|curl.+\|\s*iex|wget.+\|\s*|bitsadmin)\b", re.I)
+_ALLOW = ("dir ", "where ", "tasklist", "systeminfo", "ipconfig", "ping ",
+          "whoami", "echo ", "explorer ", "hostname")
 
 
 def run_command(command: str) -> str:
@@ -226,28 +283,22 @@ def run_command(command: str) -> str:
         return "Empty command"
     if _DENY.search(cmd):
         return "Blocked dangerous command."
+    if ">" in cmd:
+        return "Blocked: file redirection not allowed"
     if not cmd.lower().startswith(_ALLOW):
         return f"Not in allowlist: {cmd}"
     try:
-        # cmd /c, not powershell: in PowerShell `where` is aliased to Where-Object
-        p = subprocess.run(["cmd", "/c", cmd],
-                           capture_output=True, text=True, timeout=15)
+        p = subprocess.run(["cmd", "/c", cmd], capture_output=True, text=True, timeout=15)
         return ((p.stdout or p.stderr).strip() or "OK")[:1500]
     except Exception as e:  # noqa: BLE001
         return str(e)
 
 
 TOOL_MAP = {
-    "open_application": open_application,
-    "close_app": close_app,
-    "close_active_window": close_active_window,
-    "open_url": open_url,
-    "switch_tab": switch_tab,
-    "set_volume": set_volume,
-    "mute_volume": mute_volume,
-    "press_hotkey": press_hotkey,
-    "media_control": media_control,
-    "focus_window": focus_window,
-    "take_screenshot": take_screenshot,
+    "open_application": open_application, "close_app": close_app,
+    "close_active_window": close_active_window, "open_url": open_url,
+    "switch_tab": switch_tab, "set_volume": set_volume, "mute_volume": mute_volume,
+    "press_hotkey": press_hotkey, "media_control": media_control,
+    "focus_window": focus_window, "take_screenshot": take_screenshot,
     "run_command": run_command,
 }
