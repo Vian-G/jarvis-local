@@ -25,6 +25,10 @@ APP_ALIASES = {
     "paint": "mspaint", "word": "winword", "excel": "excel",
 }
 
+# Aliases whose running process name differs from the launch name
+# (wt is just the launcher; the terminal process is WindowsTerminal.exe)
+PROC_NAME_OVERRIDES = {"wt": "WindowsTerminal"}
+
 
 def _resolve_app(app_name: str) -> str:
     """Normalize a spoken app name to an executable."""
@@ -36,23 +40,30 @@ def _resolve_app(app_name: str) -> str:
 
 def open_application(app_name: str) -> str:
     """Open a desktop app. Empty title '' stops `start` eating the first word."""
-    target = _resolve_app(app_name)
-    if target.endswith(":"):
-        os.startfile(target)
-        return f"Opened {target}"
-    exe = shutil.which(target)
-    if not exe:
-        # `start` resolves App Paths registry entries (spotify, steam, etc.)
-        # that shutil.which misses, so we still try it — but warn the model.
-        exe = target
-    subprocess.Popen(["cmd", "/c", "start", "", exe], shell=False)
-    return f"Launched {target}"
+    target = app_name
+    try:
+        target = _resolve_app(app_name)
+        if target.endswith(":"):
+            os.startfile(target)
+            return f"Opened {target}"
+        exe = shutil.which(target)
+        if not exe:
+            # `start` resolves App Paths registry entries (spotify, steam, etc.)
+            # that shutil.which misses, so we still try it — but warn the model.
+            exe = target
+        subprocess.Popen(["cmd", "/c", "start", "", exe], shell=False)
+        return f"Launched {target}"
+    except Exception as e:  # noqa: BLE001
+        return f"Could not open {target}: {e}"
 
 
 def close_app(app_name: str) -> str:
     """Close a NAMED application by killing its process. Safe: targets the
     process, not whatever window happens to be focused."""
     target = _resolve_app(app_name)
+    if target.endswith(":"):
+        return f"Cannot close {target} — it's a settings page, not a process"
+    target = PROC_NAME_OVERRIDES.get(target, target)
     proc = target if target.endswith(".exe") else f"{target}.exe"
     try:
         p = subprocess.run(
@@ -68,7 +79,10 @@ def close_app(app_name: str) -> str:
 
 def close_active_window() -> str:
     """Close whichever window currently has focus (Alt+F4)."""
-    pyautogui.hotkey("alt", "f4")
+    try:
+        pyautogui.hotkey("alt", "f4")
+    except Exception as e:  # noqa: BLE001
+        return f"Could not close window: {e}"
     return "Closed active window"
 
 
@@ -79,15 +93,21 @@ def open_url(url: str) -> str:
         return "No URL provided"
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
-    webbrowser.open(url)
+    try:
+        webbrowser.open(url)
+    except Exception as e:  # noqa: BLE001
+        return f"Could not open URL: {e}"
     return f"Opened {url}"
 
 
 def switch_tab(direction: str = "next") -> str:
-    if (direction or "next").lower() == "previous":
-        pyautogui.hotkey("ctrl", "shift", "tab")
-    else:
-        pyautogui.hotkey("ctrl", "tab")
+    try:
+        if (direction or "next").lower() == "previous":
+            pyautogui.hotkey("ctrl", "shift", "tab")
+        else:
+            pyautogui.hotkey("ctrl", "tab")
+    except Exception as e:  # noqa: BLE001
+        return f"Could not switch tab: {e}"
     return f"Switched tab {direction}"
 
 
@@ -136,12 +156,13 @@ def mute_volume(mute: bool = True) -> str:
 
 
 # ------------------------------------------------------------ keyboard ------
+# Single-character keys (any letter/digit) are intentionally allowed through;
+# only multi-character key names are validated against this set.
 _VALID_KEYS = {
     "ctrl", "shift", "alt", "win", "tab", "enter", "esc", "escape",
     "space", "backspace", "delete", "home", "end", "pageup", "pagedown",
     "up", "down", "left", "right",
     "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
-    "a", "c", "d", "e", "f", "l", "r", "s", "t", "v", "w", "x", "z",
     "printscreen", "volumeup", "volumedown", "volumemute",
     "playpause", "nexttrack", "prevtrack",
 }
@@ -154,7 +175,10 @@ def press_hotkey(keys: str) -> str:
     bad = [k for k in parts if k not in _VALID_KEYS and len(k) > 1]
     if bad:
         return f"Unknown keys: {', '.join(bad)}"
-    pyautogui.hotkey(*parts)
+    try:
+        pyautogui.hotkey(*parts)
+    except Exception as e:  # noqa: BLE001
+        return f"Could not press keys: {e}"
     return f"Pressed {'+'.join(parts)}"
 
 
@@ -170,7 +194,10 @@ def media_control(action: str = "playpause") -> str:
     key = mapping.get(action)
     if not key:
         return f"Unknown media action: {action}"
-    pyautogui.press(key)
+    try:
+        pyautogui.press(key)
+    except Exception as e:  # noqa: BLE001
+        return f"Could not control media: {e}"
     return f"Media: {action}"
 
 
@@ -199,10 +226,31 @@ def focus_window(title: str) -> str:
 
 
 # ------------------------------------------------------------ capture -------
+def _desktop_path() -> Path:
+    """Locate the Desktop folder, even on non-English Windows installs."""
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        )
+        desktop = Path(os.path.expandvars(winreg.QueryValueEx(key, "Desktop")[0]))
+        winreg.CloseKey(key)
+        if desktop.exists():
+            return desktop
+    except Exception:  # noqa: BLE001
+        pass
+    for candidate in (Path(os.environ.get("USERPROFILE", "")) / "Desktop",
+                      Path.home() / "Desktop"):
+        if candidate.exists():
+            return candidate
+    return Path.home()
+
+
 def take_screenshot(name: str = "") -> str:
     """Save a screenshot of the primary screen to the Desktop."""
     try:
-        desktop = Path.home() / "Desktop"
+        desktop = _desktop_path()
         ts = time.strftime("%Y%m%d_%H%M%S")
         safe = re.sub(r"[^\w\-]", "_", name or "jarvis")[:40]
         path = desktop / f"{safe}_{ts}.png"
@@ -216,8 +264,10 @@ def take_screenshot(name: str = "") -> str:
 _DENY = re.compile(
     r"\b(format|diskpart|rmdir\s+/s|del\s+/[sf]|rd\s+/s|reg\s+delete|shutdown|"
     r"bcdedit|irm\s+|iex\s+|curl.+\|\s*iex|wget.+\|\s*|bitsadmin)\b", re.I)
+# NOTE: `start` is deliberately NOT allowed — it would launch any program,
+# bypassing the "no raw shell" model. Use open_application instead.
 _ALLOW = ("dir ", "where ", "tasklist", "systeminfo", "ipconfig",
-          "ping ", "whoami", "echo ", "start ", "explorer ", "hostname")
+          "ping ", "whoami", "echo ", "explorer ", "hostname")
 
 
 def run_command(command: str) -> str:
@@ -226,6 +276,9 @@ def run_command(command: str) -> str:
         return "Empty command"
     if _DENY.search(cmd):
         return "Blocked dangerous command."
+    if ">" in cmd:
+        # echo bad > evil.bat + start evil.bat would be a write-and-execute chain
+        return "Blocked: file redirection not allowed"
     if not cmd.lower().startswith(_ALLOW):
         return f"Not in allowlist: {cmd}"
     try:

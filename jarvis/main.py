@@ -37,12 +37,22 @@ def main() -> None:
         command = " ".join(sys.argv[i + 1:]) or "open notepad"
         print(f"[Text mode] {command}")
         reply = brain.handle(command)
-        if reply:
+        if not reply:
+            print("[Jarvis]: (no response)")
+        else:
             print(f"[Jarvis]: {reply}")
         return
 
-    stt = STT(cfg)
-    voice = Speaker(cfg)
+    try:
+        stt = STT(cfg)
+        if stt.model is None:
+            print("[ERROR] Whisper model failed to load. Exiting.")
+            sys.exit(1)
+    except Exception as e:
+        print(f"[ERROR] Could not initialize speech-to-text: {e}")
+        sys.exit(1)
+
+    voice = Speaker(cfg)  # falls back to text-only if TTS init fails
     voice.say("Jarvis online.")
     try:
         while True:

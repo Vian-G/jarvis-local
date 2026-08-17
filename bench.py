@@ -24,8 +24,9 @@ def bench(prompt: str, think, label: str) -> None:
         think=think,
         options={"num_ctx": 2048, "temperature": 0.2},
     )
-    gen_tps = r["eval_count"] / (r["eval_duration"] / 1e9)
-    prompt_tps = r["prompt_eval_count"] / (r["prompt_eval_duration"] / 1e9)
+    gen_tps = r["eval_count"] / (r["eval_duration"] / 1e9) if r["eval_duration"] else 0
+    prompt_tps = (r["prompt_eval_count"] / (r["prompt_eval_duration"] / 1e9)
+                  if r["prompt_eval_duration"] else 0)
     print(f"--- {label}")
     print(f"load:        {r['load_duration']/1e9:6.2f}s  (model load; only slow on first call)")
     print(f"prompt eval: {prompt_tps:6.1f} tok/s")
@@ -35,7 +36,12 @@ def bench(prompt: str, think, label: str) -> None:
 
 def main() -> None:
     print(f"Benchmarking {MODEL}...\n")
-    bench("Explain how a transistor works in about 150 words.", None, "default settings")
+    try:
+        bench("Explain how a transistor works in about 150 words.", None,
+              "default settings")
+    except Exception as e:
+        print(f"Benchmark failed — is Ollama running? ({e})")
+        return
     try:
         bench("Explain how a transistor works in about 150 words.", False,
               "think=False (no reasoning monologue)")
